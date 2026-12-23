@@ -19,9 +19,12 @@ Patients join the queue from their phone, see exactly where they are, and get a 
 10. [Run it on your own computer](#10-run-it-on-your-own-computer)
 11. [Configuration reference](#11-configuration-reference)
 12. [Deploying it online](#12-deploying-it-online)
-13. [Security and privacy](#13-security-and-privacy)
-14. [Known limitations](#14-known-limitations)
-15. [Roadmap](#15-roadmap)
+13. [API overview](#13-api-overview)
+14. [Security and privacy](#14-security-and-privacy)
+15. [Known limitations](#15-known-limitations)
+16. [Roadmap](#16-roadmap)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Glossary](#18-glossary)
 
 ---
 
@@ -269,7 +272,28 @@ Order: **database → backend → frontend → update the backend's `FRONTEND_UR
 
 Render free services block outgoing SMTP, which is why emails go through an HTTPS-based Gmail relay instead of a normal mail server.
 
-## 13. Security and privacy
+## 13. API overview
+
+All paths start with `/api`. Everything except `/api/auth/**` needs `Authorization: Bearer <token>`.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `/auth/**` | Anyone | Registration (clinic, doctor, patient), email verification, resend link, `POST /auth/login` |
+| `GET /me` | Signed in | Current user and clinic |
+| `GET /admin/doctors` | Admin | List the clinic's doctors |
+| `POST /admin/doctors/{id}/approve` · `/suspend` | Admin | Approve or suspend a doctor |
+| `GET /queue` | Admin, doctor | Live snapshot: requests, waiting, serving, stats, doctors |
+| `POST /queue/entries/{id}/accept` | Admin, doctor | Accept a request (admin chooses the doctor) |
+| `POST /queue/entries/{id}/reject` | Admin, doctor | Decline with a reason |
+| `POST /queue/entries/{id}/assign` | Admin | Move a waiting patient to another doctor |
+| `POST /queue/entries/{id}/complete` · `/skip` · `/cancel` · `/notify` | Admin, doctor | Finish, mark no-show, remove, call to desk |
+| `POST /queue/call-next` | Admin (with `?doctorId=`), doctor | Serve the next patient |
+| `GET`/`PUT /doctor/duty` | Doctor | Read or set On duty / Off duty |
+| `GET /me/queue` | Patient | My status, doctors list, updates |
+| `POST /me/queue/request` | Patient | Ask to join (optional `doctorId`) |
+| `POST /me/queue/cancel` | Patient | Leave the queue |
+
+## 14. Security and privacy
 
 - Passwords are stored hashed, never in plain text.
 - Verification links use random single-use tokens that expire after 15 minutes. Only a hash of the token is stored.
@@ -280,7 +304,7 @@ Render free services block outgoing SMTP, which is why emails go through an HTTP
 - Secrets live in environment variables and a git-ignored `.env` file.
 - QueueBuddy collects **no health information**. Patients are not asked why they are visiting.
 
-## 14. Known limitations
+## 15. Known limitations
 
 - **WhatsApp runs on Twilio's sandbox.** The sender is "Twilio Sandbox", each patient must join the sandbox once, and free-form messages only reach patients whose WhatsApp session is open (they messaged the sandbox in the last 24 hours).
 - **Notifications are one-way.** Patients cannot reply with commands like `STATUS` or `CANCEL` on WhatsApp yet. Joining and leaving the queue happen on the website.
@@ -290,7 +314,7 @@ Render free services block outgoing SMTP, which is why emails go through an HTTP
 - The code file `ResendEmailService` keeps an old name from an earlier email provider, but it now sends through the Gmail relay.
 - Updates use polling every 5 seconds, not instant push connections.
 
-## 15. Roadmap
+## 16. Roadmap
 
 1. Forgot-password and reset flow
 2. Two-way WhatsApp bot (`JOIN`, `STATUS`, `CANCEL`, `HELP`) and a QR code that opens WhatsApp with `JOIN` filled in
@@ -299,3 +323,31 @@ Render free services block outgoing SMTP, which is why emails go through an HTTP
 5. Daily summary (patients served, average wait, busiest hour, no-shows) and clinic settings
 6. Configurable "you're next" alert (for example, when 2 places away)
 7. Automated tests and a CI pipeline
+
+## 17. Troubleshooting
+
+| Problem | Likely cause and fix |
+|---|---|
+| Backend will not start: `Could not resolve placeholder 'JWT_SECRET'` | `.env` is missing or not in the backend root folder |
+| `password authentication failed` | Wrong `DB_PASSWORD` or `DB_USERNAME`. Re-copy them without spaces or quotes |
+| Backend starts but connects to `localhost` online | `DB_URL` is not set on the host |
+| Website shows a network or CORS error | `NEXT_PUBLIC_API_URL` is wrong, or the site's address is missing from `CORS_ORIGINS` |
+| Site works on `localhost` but not on a network IP | Open it using `localhost`, or add the IP to the allowed origins |
+| Verification email does not arrive | Mail relay is not configured. Copy the link from the backend log. Check spam |
+| No WhatsApp message arrives | Twilio keys missing, the patient has not joined the sandbox, or the number saved on the account is not their WhatsApp number. Check the backend log for `WhatsApp sent` or `failed` |
+| A doctor cannot be chosen by patients | The doctor is not approved, or is **Off duty** |
+| `Peer authentication failed` in psql on Ubuntu | Use `sudo -u postgres psql` |
+| Build error mentioning `visitType` | Leftover code from an older version. Delete that reference |
+| Database changes do not apply | Hibernate only adds new columns. Drop the old table (development data only) and restart |
+
+## 18. Glossary
+
+- **Clinic code:** 6-character code that links patients and doctors to their clinic.
+- **Queue entry / ticket:** one patient's place in the line for one day.
+- **On duty:** a doctor is available and visible to patients.
+- **Snapshot:** the full current state of the queue, fetched by the page every few seconds.
+- **JWT:** a signed token the browser sends with each request to prove who the user is.
+- **Sandbox:** Twilio's free testing area for WhatsApp messages.
+- **API:** the set of web addresses the frontend uses to talk to the backend.
+- **CORS:** the browser rule that decides which websites may call the backend.
+- **Environment variable:** a setting (often a secret) supplied outside the code.
